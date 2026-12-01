@@ -128,8 +128,11 @@ try {
         } catch (Throwable $e) {
             $errCode = (int) $e->getCode();
             error_log(sprintf('Login Bridge API error (%s) [%d]: %s', $username, $errCode, $e->getMessage()));
-            if (in_array($errCode, [400, 401, 403, 422], true)) {
+            if (in_array($errCode, [400, 401, 403, 404, 422], true)) {
                 $msg = trim($e->getMessage());
+                if ($errCode === 404 && ($msg === '' || strcasecmp($msg, 'Not Found') === 0)) {
+                    $msg = 'NIM/NIP tidak ditemukan atau password salah.';
+                }
                 respond([
                     'ok' => false,
                     'message' => $msg !== '' ? $msg : 'NIM/NIP atau password salah.'
@@ -170,8 +173,8 @@ try {
             if (!empty($pData)) {
                 $fakultasKode = $pData['fakultas_kode'] ?? ($pData['kode_fakultas'] ?? null);
                 $fakultasNama = $pData['fakultas_nama'] ?? ($pData['nama_fakultas'] ?? ($pData['fakultas'] ?? null));
-                $prodiKode = $pData['prodi_kode'] ?? ($pData['kode_prodi'] ?? null);
-                $prodiNama = $pData['prodi_nama'] ?? ($pData['nama_prodi'] ?? ($pData['jurusan'] ?? ($pData['prodi'] ?? null)));
+                $prodiKode = $pData['program_studi_kode'] ?? ($pData['prodi_kode'] ?? ($pData['kode_prodi'] ?? null));
+                $prodiNama = $pData['program_studi_nama'] ?? ($pData['program_studi'] ?? ($pData['prodi_nama'] ?? ($pData['nama_prodi'] ?? ($pData['jurusan'] ?? ($pData['prodi'] ?? null)))));
                 if (!empty($pData['email']))
                     $email = (string) $pData['email'];
                 if (!empty($pData['nama']))
