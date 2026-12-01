@@ -6,18 +6,21 @@ require_once __DIR__ . '/includes/bootstrap.php';
 require_once __DIR__ . '/includes/ApiClient.php';
 startSecureSession();
 
-function respond(array $payload, int $status = 200): never {
+function respond(array $payload, int $status = 200): never
+{
     http_response_code($status);
     echo json_encode($payload, JSON_UNESCAPED_UNICODE);
     exit;
 }
 
-function safeServerError(string $prefix, Throwable $e): string {
-    error_log($prefix . ': ' . $e->getMessage());
+function safeServerError(string $prefix, Throwable $e): string
+{
+    error_log(sprintf('%s [%s] (%s:%d): %s', $prefix, get_class($e), basename($e->getFile()), $e->getLine(), $e->getMessage()));
     return (defined('APP_DEBUG_MODE') && APP_DEBUG_MODE) ? ($prefix . ': ' . $e->getMessage()) : $prefix . '.';
 }
 
-function normalizeTargetByType(string $sasaranTipe, string $sasaranKode, string $sasaranNama): array {
+function normalizeTargetByType(string $sasaranTipe, string $sasaranKode, string $sasaranNama): array
+{
     if ($sasaranTipe === 'universitas') {
         return ['UINSSC', 'UIN Siber Syekh Nurjati Cirebon'];
     }
@@ -28,9 +31,10 @@ function normalizeTargetByType(string $sasaranTipe, string $sasaranKode, string 
     return [$sasaranKode, $sasaranNama];
 }
 
-function matchesCsvOrName(?string $userCode, ?string $userName, ?string $targetCodeCsv, ?string $targetNameCsv): bool {
-    $uCode = strtoupper(trim((string)$userCode));
-    $uName = strtolower(trim((string)$userName));
+function matchesCsvOrName(?string $userCode, ?string $userName, ?string $targetCodeCsv, ?string $targetNameCsv): bool
+{
+    $uCode = strtoupper(trim((string) $userCode));
+    $uName = strtolower(trim((string) $userName));
 
     if ($uCode !== '' && !empty($targetCodeCsv)) {
         $codes = array_filter(array_map(fn($c) => strtoupper(trim($c)), explode(',', $targetCodeCsv)));
@@ -51,14 +55,15 @@ function matchesCsvOrName(?string $userCode, ?string $userName, ?string $targetC
     return false;
 }
 
-function userMatchesTarget(array $user, array $kuesioner): bool {
-    $role = (string)($user['role'] ?? '');
-    $targetRole = (string)($kuesioner['responden_role'] ?? '');
+function userMatchesTarget(array $user, array $kuesioner): bool
+{
+    $role = (string) ($user['role'] ?? '');
+    $targetRole = (string) ($kuesioner['responden_role'] ?? '');
     if ($targetRole !== 'keduanya' && $targetRole !== $role) {
         return false;
     }
 
-    $tipe = (string)($kuesioner['sasaran_tipe'] ?? '');
+    $tipe = (string) ($kuesioner['sasaran_tipe'] ?? '');
     if ($tipe === 'universitas') {
         return true;
     }
@@ -82,7 +87,8 @@ function userMatchesTarget(array $user, array $kuesioner): bool {
     return false;
 }
 
-function requireAuth(): array {
+function requireAuth(): array
+{
     $user = $_SESSION['portal_user'] ?? null;
     if (!$user || empty($user['id'])) {
         respond(['ok' => false, 'message' => 'Sesi login berakhir. Silakan login kembali.'], 401);
@@ -90,7 +96,8 @@ function requireAuth(): array {
     return $user;
 }
 
-function requireAdmin(): array {
+function requireAdmin(): array
+{
     $admin = $_SESSION['admin_user'] ?? null;
     if (!$admin || empty($admin['id'])) {
         respond(['ok' => false, 'message' => 'Akses ditolak. Khusus administrator.'], 403);
@@ -109,27 +116,47 @@ try {
 
     // Login Mahasiswa / Dosen via API Kampus
     if ($action === 'login' && $_SERVER['REQUEST_METHOD'] === 'POST') {
-        $username = trim((string)($input['username'] ?? ''));
-        $password = (string)($input['password'] ?? '');
+        $username = trim((string) ($input['username'] ?? ''));
+        $password = (string) ($input['password'] ?? '');
 
         if ($username === '' || $password === '') {
             respond(['ok' => false, 'message' => 'NIM/NIP dan password wajib diisi.'], 422);
         }
 
-        $result = $api->login($username, $password);
+        try {
+            $result = $api->login($username, $password);
+        } catch (Throwable $e) {
+            $errCode = (int) $e->getCode();
+            error_log(sprintf('Login Bridge API error (%s) [%d]: %s', $username, $errCode, $e->getMessage()));
+            if (in_array($errCode, [400, 401, 403, 422], true)) {
+                $msg = trim($e->getMessage());
+                respond([
+                    'ok' => false,
+                    'message' => $msg !== '' ? $msg : 'NIM/NIP atau password salah.'
+                ], $errCode === 422 ? 422 : 401);
+            }
+            $debug = defined('APP_DEBUG_MODE') && APP_DEBUG_MODE;
+            respond([
+                'ok' => false,
+                'message' => $debug
+                    ? 'Gagal menghubungi layanan autentikasi kampus: ' . $e->getMessage()
+                    : 'Tidak dapat terhubung ke layanan autentikasi kampus. Silakan coba beberapa saat lagi.'
+            ], 502);
+        }
         $data = $result['data'] ?? [];
         if (empty($data['token'])) {
+            error_log('Login Bridge API error (' . $username . '): respons sukses tanpa token.');
             respond(['ok' => false, 'message' => 'Login berhasil namun token tidak ditemukan.'], 502);
         }
 
         $token = $data['token'];
-        $role = strtolower(trim((string)($data['role'] ?? 'mahasiswa')));
+        $role = strtolower(trim((string) ($data['role'] ?? 'mahasiswa')));
         if (!in_array($role, ['mahasiswa', 'dosen'], true)) {
             $role = 'mahasiswa';
         }
 
-        $nama = trim((string)($data['nama'] ?? $username));
-        $email = trim((string)($data['email'] ?? ''));
+        $nama = trim((string) ($data['nama'] ?? $username));
+        $email = trim((string) ($data['email'] ?? ''));
 
         // Ambil profil dari API jika tersedia
         $fakultasKode = null;
@@ -145,11 +172,14 @@ try {
                 $fakultasNama = $pData['fakultas_nama'] ?? ($pData['nama_fakultas'] ?? ($pData['fakultas'] ?? null));
                 $prodiKode = $pData['prodi_kode'] ?? ($pData['kode_prodi'] ?? null);
                 $prodiNama = $pData['prodi_nama'] ?? ($pData['nama_prodi'] ?? ($pData['jurusan'] ?? ($pData['prodi'] ?? null)));
-                if (!empty($pData['email'])) $email = (string)$pData['email'];
-                if (!empty($pData['nama'])) $nama = (string)$pData['nama'];
+                if (!empty($pData['email']))
+                    $email = (string) $pData['email'];
+                if (!empty($pData['nama']))
+                    $nama = (string) $pData['nama'];
             }
         } catch (Throwable $e) {
-            // Profile fallback
+            // Profile fallback — tetap catat ke log agar mudah dilacak jika API profil bermasalah
+            error_log(sprintf('Profile Bridge API fallback (%s): %s', $username, $e->getMessage()));
         }
 
         // Jika API belum mengembalikan prodi_nama atau kosong, tetapkan Informatika untuk mahasiswa FITK / teknik
@@ -158,40 +188,44 @@ try {
             $prodiKode = 'IF';
         }
 
-        // Sinkronisasi data user ke database lokal tabel `users`
-        $stmt = $pdo->prepare("SELECT * FROM users WHERE username = ? AND role = ? LIMIT 1");
-        $stmt->execute([$username, $role]);
-        $existing = $stmt->fetch();
+        // Sinkronisasi data user ke database lokal tabel `users` (Zero Password Storage Policy)
+        try {
+            $stmt = $pdo->prepare("SELECT * FROM users WHERE username = ? AND role = ? LIMIT 1");
+            $stmt->execute([$username, $role]);
+            $existing = $stmt->fetch();
 
-        if ($existing) {
-            $userId = (int)$existing['id'];
-            $update = $pdo->prepare("
-                UPDATE users 
-                SET nama = ?, email = ?, 
-                    fakultas_kode = COALESCE(?, fakultas_kode),
-                    fakultas_nama = COALESCE(?, fakultas_nama),
-                    prodi_kode = COALESCE(?, prodi_kode),
-                    prodi_nama = COALESCE(?, prodi_nama),
-                    updated_at = NOW()
-                WHERE id = ?
-            ");
-            $update->execute([$nama, $email ?: null, $fakultasKode, $fakultasNama, $prodiKode, $prodiNama, $userId]);
-            
-            // Reload user
-            $stmt = $pdo->prepare("SELECT * FROM users WHERE id = ?");
-            $stmt->execute([$userId]);
-            $userData = $stmt->fetch();
-        } else {
-            $insert = $pdo->prepare("
-                INSERT INTO users (username, nama, role, email, fakultas_kode, fakultas_nama, prodi_kode, prodi_nama)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-            ");
-            $insert->execute([$username, $nama, $role, $email ?: null, $fakultasKode, $fakultasNama, $prodiKode, $prodiNama]);
-            $userId = (int)$pdo->lastInsertId();
+            if ($existing) {
+                $userId = (int) $existing['id'];
+                $update = $pdo->prepare("
+                    UPDATE users 
+                    SET nama = ?, email = ?, 
+                        fakultas_kode = COALESCE(?, fakultas_kode),
+                        fakultas_nama = COALESCE(?, fakultas_nama),
+                        prodi_kode = COALESCE(?, prodi_kode),
+                        prodi_nama = COALESCE(?, prodi_nama),
+                        updated_at = NOW()
+                    WHERE id = ?
+                ");
+                $update->execute([$nama, $email ?: null, $fakultasKode, $fakultasNama, $prodiKode, $prodiNama, $userId]);
 
-            $stmt = $pdo->prepare("SELECT * FROM users WHERE id = ?");
-            $stmt->execute([$userId]);
-            $userData = $stmt->fetch();
+                // Reload user
+                $stmt = $pdo->prepare("SELECT * FROM users WHERE id = ?");
+                $stmt->execute([$userId]);
+                $userData = $stmt->fetch();
+            } else {
+                $insert = $pdo->prepare("
+                    INSERT INTO users (username, nama, role, email, fakultas_kode, fakultas_nama, prodi_kode, prodi_nama)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                ");
+                $insert->execute([$username, $nama, $role, $email ?: null, $fakultasKode, $fakultasNama, $prodiKode, $prodiNama]);
+                $userId = (int) $pdo->lastInsertId();
+
+                $stmt = $pdo->prepare("SELECT * FROM users WHERE id = ?");
+                $stmt->execute([$userId]);
+                $userData = $stmt->fetch();
+            }
+        } catch (PDOException $e) {
+            respond(['ok' => false, 'message' => safeServerError('Gagal menyinkronkan data pengguna ke database', $e)], 500);
         }
 
         session_regenerate_id(true);
@@ -204,8 +238,8 @@ try {
 
     // Login Admin Lokal
     if ($action === 'admin-login' && $_SERVER['REQUEST_METHOD'] === 'POST') {
-        $email = trim((string)($input['email'] ?? ''));
-        $password = (string)($input['password'] ?? '');
+        $email = trim((string) ($input['email'] ?? ''));
+        $password = (string) ($input['password'] ?? '');
 
         if ($email === '' || $password === '') {
             respond(['ok' => false, 'message' => 'Email dan password admin wajib diisi.'], 422);
@@ -215,13 +249,13 @@ try {
         $stmt->execute([$email]);
         $admin = $stmt->fetch();
 
-        if (!$admin || !password_verify($password, (string)$admin['password_hash'])) {
+        if (!$admin || !password_verify($password, (string) $admin['password_hash'])) {
             respond(['ok' => false, 'message' => 'Email atau password administrator salah.'], 401);
         }
 
         session_regenerate_id(true);
         $_SESSION['admin_user'] = [
-            'id' => (int)$admin['id'],
+            'id' => (int) $admin['id'],
             'nama' => $admin['nama'],
             'email' => $admin['email'],
             'role' => 'admin'
@@ -235,7 +269,10 @@ try {
     if ($action === 'logout' && $_SERVER['REQUEST_METHOD'] === 'POST') {
         $token = $_SESSION['portal_token'] ?? '';
         if ($token) {
-            try { $api->logout($token); } catch (Throwable $ignored) {}
+            try {
+                $api->logout($token);
+            } catch (Throwable $ignored) {
+            }
         }
         $_SESSION = [];
         if (ini_get('session.use_cookies')) {
@@ -247,8 +284,9 @@ try {
     }
 
     // Helper URL avatar
-    $getAvatarUrl = function(?string $avatarFile): ?string {
-        if (!$avatarFile) return null;
+    $getAvatarUrl = function (?string $avatarFile): ?string {
+        if (!$avatarFile)
+            return null;
         $cleanFile = basename($avatarFile);
         $primaryPath = __DIR__ . '/storage/app/public/avatars/' . $cleanFile;
         $legacyPath = __DIR__ . '/storage/avatars/' . $cleanFile;
@@ -295,7 +333,7 @@ try {
     // Upload / Perbarui Foto Profil
     if ($action === 'upload-avatar' && $_SERVER['REQUEST_METHOD'] === 'POST') {
         $user = requireAuth();
-        $userId = (int)$user['id'];
+        $userId = (int) $user['id'];
 
         if (empty($_FILES['avatar']) || $_FILES['avatar']['error'] !== UPLOAD_ERR_OK) {
             $errCode = $_FILES['avatar']['error'] ?? UPLOAD_ERR_NO_FILE;
@@ -358,8 +396,10 @@ try {
             $oldClean = basename($oldAvatar);
             $old1 = $targetDirPrimary . '/' . $oldClean;
             $old2 = $targetDirSecondary . '/' . $oldClean;
-            if (file_exists($old1)) @unlink($old1);
-            if (file_exists($old2)) @unlink($old2);
+            if (file_exists($old1))
+                @unlink($old1);
+            if (file_exists($old2))
+                @unlink($old2);
         }
 
         // Update database
@@ -384,10 +424,10 @@ try {
     // Update Profil Manual (Nama & Email, sedangkan NIM & Prodi dilindungi)
     if ($action === 'update-profile' && $_SERVER['REQUEST_METHOD'] === 'POST') {
         $user = requireAuth();
-        $userId = (int)$user['id'];
-        
-        $nama = trim((string)($input['nama'] ?? ''));
-        $email = trim((string)($input['email'] ?? ''));
+        $userId = (int) $user['id'];
+
+        $nama = trim((string) ($input['nama'] ?? ''));
+        $email = trim((string) ($input['email'] ?? ''));
 
         if ($nama === '') {
             respond(['ok' => false, 'message' => 'Nama lengkap tidak boleh kosong.'], 422);
@@ -398,8 +438,8 @@ try {
         }
 
         // Opsional update prodi/fakultas jika belum ada
-        $prodiNama = trim((string)($input['prodi_nama'] ?? ''));
-        $fakultasNama = trim((string)($input['fakultas_nama'] ?? ''));
+        $prodiNama = trim((string) ($input['prodi_nama'] ?? ''));
+        $fakultasNama = trim((string) ($input['fakultas_nama'] ?? ''));
 
         $stmt = $pdo->prepare("
             UPDATE users 
@@ -420,7 +460,7 @@ try {
 
         respond([
             'ok' => true,
-            'message' => 'Informasi profil berhasil diperbarui.', 
+            'message' => 'Informasi profil berhasil diperbarui.',
             'user' => $updatedUser,
             'avatar_url' => $updatedUser['avatar_url']
         ]);
@@ -439,7 +479,7 @@ try {
     }
 
     if ($action === 'programs') {
-        $code = isset($_GET['faculty']) ? (string)$_GET['faculty'] : null;
+        $code = isset($_GET['faculty']) ? (string) $_GET['faculty'] : null;
         try {
             $data = $api->studyPrograms($code)['data'] ?? [];
             respond(['ok' => true, 'data' => $data]);
@@ -455,18 +495,19 @@ try {
     // Buat Kuesioner Baru (Mendukung Skala, Esai, & Anonymous)
     if ($action === 'create-kuesioner' && $_SERVER['REQUEST_METHOD'] === 'POST') {
         $user = requireAuth();
-        $userId = (int)$user['id'];
+        $userId = (int) $user['id'];
 
-        $judul = trim((string)($input['judul'] ?? ''));
-        $deskripsi = trim((string)($input['deskripsi'] ?? ''));
-        $sasaranTipe = trim((string)($input['sasaran_tipe'] ?? '')); // 'prodi','fakultas','universitas'
-        $sasaranKode = trim((string)($input['sasaran_kode'] ?? ''));
-        $sasaranNama = trim((string)($input['sasaran_nama'] ?? ''));
-        $respondenRole = trim((string)($input['responden_role'] ?? ''));
+        $judul = trim((string) ($input['judul'] ?? ''));
+        $deskripsi = trim((string) ($input['deskripsi'] ?? ''));
+        $sasaranTipe = trim((string) ($input['sasaran_tipe'] ?? '')); // 'prodi','fakultas','universitas'
+        $sasaranKode = trim((string) ($input['sasaran_kode'] ?? ''));
+        $sasaranNama = trim((string) ($input['sasaran_nama'] ?? ''));
+        $respondenRole = trim((string) ($input['responden_role'] ?? ''));
         $isAnonymous = !empty($input['is_anonymous']) ? 1 : 0;
         $pertanyaan = $input['pertanyaan'] ?? [];
 
-        if ($judul === '') respond(['ok' => false, 'message' => 'Judul kuesioner wajib diisi.'], 422);
+        if ($judul === '')
+            respond(['ok' => false, 'message' => 'Judul kuesioner wajib diisi.'], 422);
         if (!in_array($sasaranTipe, ['prodi', 'fakultas', 'universitas'], true)) {
             respond(['ok' => false, 'message' => 'Sasaran kuesioner tidak valid.'], 422);
         }
@@ -490,7 +531,7 @@ try {
                     (?, ?, ?, ?, ?, ?, ?, ?, 'menunggu')
             ");
             $stmt->execute([$userId, $judul, $deskripsi ?: null, $sasaranTipe, $sasaranKode ?: null, $sasaranNama, $respondenRole, $isAnonymous]);
-            $kuesionerId = (int)$pdo->lastInsertId();
+            $kuesionerId = (int) $pdo->lastInsertId();
 
             $qStmt = $pdo->prepare("
                 INSERT INTO pertanyaan (kuesioner_id, teks_pertanyaan, tipe_pertanyaan, urutan)
@@ -502,10 +543,10 @@ try {
                 $tipe = 'skala';
 
                 if (is_array($item)) {
-                    $teks = trim((string)($item['teks'] ?? ''));
+                    $teks = trim((string) ($item['teks'] ?? ''));
                     $tipe = in_array($item['tipe'] ?? '', ['skala', 'esai'], true) ? $item['tipe'] : 'skala';
                 } else {
-                    $teks = trim((string)$item);
+                    $teks = trim((string) $item);
                 }
 
                 if ($teks !== '') {
@@ -520,12 +561,13 @@ try {
 
             $pdo->commit();
             respond([
-                'ok' => true, 
+                'ok' => true,
                 'message' => 'Kuesioner berhasil dibuat dan sedang menunggu persetujuan admin.',
                 'kuesioner_id' => $kuesionerId
             ]);
         } catch (Throwable $e) {
-            if ($pdo->inTransaction()) $pdo->rollBack();
+            if ($pdo->inTransaction())
+                $pdo->rollBack();
             respond(['ok' => false, 'message' => safeServerError('Gagal membuat kuesioner', $e)], 500);
         }
     }
@@ -533,7 +575,7 @@ try {
     // Kuesioner Saya
     if ($action === 'my-kuesioner' && $_SERVER['REQUEST_METHOD'] === 'GET') {
         $user = requireAuth();
-        $userId = (int)$user['id'];
+        $userId = (int) $user['id'];
 
         $stmt = $pdo->prepare("
             SELECT 
@@ -554,17 +596,19 @@ try {
     if ($action === 'detail-kuesioner' && $_SERVER['REQUEST_METHOD'] === 'GET') {
         $user = $_SESSION['portal_user'] ?? null;
         $admin = $_SESSION['admin_user'] ?? null;
-        if (!$user && !$admin) respond(['ok' => false, 'message' => 'Tidak diizinkan.'], 401);
+        if (!$user && !$admin)
+            respond(['ok' => false, 'message' => 'Tidak diizinkan.'], 401);
 
-        $id = (int)($_GET['id'] ?? 0);
+        $id = (int) ($_GET['id'] ?? 0);
         $stmt = $pdo->prepare("SELECT k.*, u.nama AS pembuat_nama, u.role AS pembuat_role FROM kuesioner k JOIN users u ON k.pembuat_id = u.id WHERE k.id = ?");
         $stmt->execute([$id]);
         $kuesioner = $stmt->fetch();
 
-        if (!$kuesioner) respond(['ok' => false, 'message' => 'Kuesioner tidak ditemukan.'], 404);
+        if (!$kuesioner)
+            respond(['ok' => false, 'message' => 'Kuesioner tidak ditemukan.'], 404);
 
         if (!$admin) {
-            $isOwner = $user && (int)$kuesioner['pembuat_id'] === (int)$user['id'];
+            $isOwner = $user && (int) $kuesioner['pembuat_id'] === (int) $user['id'];
             if (!$isOwner) {
                 if ($kuesioner['status'] !== 'disetujui' || !userMatchesTarget($user, $kuesioner)) {
                     respond(['ok' => false, 'message' => 'Akses ditolak. Anda tidak berhak mengakses kuesioner ini.'], 403);
@@ -582,33 +626,35 @@ try {
     // Update / Edit Ulang Kuesioner
     if ($action === 'update-kuesioner' && $_SERVER['REQUEST_METHOD'] === 'POST') {
         $user = requireAuth();
-        $userId = (int)$user['id'];
+        $userId = (int) $user['id'];
 
-        $id = (int)($input['id'] ?? 0);
+        $id = (int) ($input['id'] ?? 0);
         $stmt = $pdo->prepare("SELECT * FROM kuesioner WHERE id = ? AND pembuat_id = ?");
         $stmt->execute([$id, $userId]);
         $curr = $stmt->fetch();
 
-        if (!$curr) respond(['ok' => false, 'message' => 'Kuesioner tidak ditemukan atau bukan milik Anda.'], 404);
+        if (!$curr)
+            respond(['ok' => false, 'message' => 'Kuesioner tidak ditemukan atau bukan milik Anda.'], 404);
         if ($curr['status'] === 'disetujui') {
             respond(['ok' => false, 'message' => 'Kuesioner yang sudah disetujui tidak dapat diedit.'], 400);
         }
 
-        $judul = trim((string)($input['judul'] ?? ''));
-        $deskripsi = trim((string)($input['deskripsi'] ?? ''));
-        $sasaranTipe = trim((string)($input['sasaran_tipe'] ?? ''));
-        $sasaranKode = trim((string)($input['sasaran_kode'] ?? ''));
-        $sasaranNama = trim((string)($input['sasaran_nama'] ?? ''));
-        $respondenRole = trim((string)($input['responden_role'] ?? ''));
+        $judul = trim((string) ($input['judul'] ?? ''));
+        $deskripsi = trim((string) ($input['deskripsi'] ?? ''));
+        $sasaranTipe = trim((string) ($input['sasaran_tipe'] ?? ''));
+        $sasaranKode = trim((string) ($input['sasaran_kode'] ?? ''));
+        $sasaranNama = trim((string) ($input['sasaran_nama'] ?? ''));
+        $respondenRole = trim((string) ($input['responden_role'] ?? ''));
         $isAnonymous = !empty($input['is_anonymous']) ? 1 : 0;
         $pertanyaan = $input['pertanyaan'] ?? [];
 
-        if ($judul === '') respond(['ok' => false, 'message' => 'Judul kuesioner wajib diisi.'], 422);
+        if ($judul === '')
+            respond(['ok' => false, 'message' => 'Judul kuesioner wajib diisi.'], 422);
         if (!in_array($sasaranTipe, ['prodi', 'fakultas', 'universitas'], true)) {
             respond(['ok' => false, 'message' => 'Sasaran kuesioner tidak valid.'], 422);
         }
         if (!in_array($respondenRole, ['mahasiswa', 'dosen', 'keduanya'], true)) {
-            $respondenRole = (string)($curr['responden_role'] ?? ($user['role'] ?? 'mahasiswa'));
+            $respondenRole = (string) ($curr['responden_role'] ?? ($user['role'] ?? 'mahasiswa'));
         }
         [$sasaranKode, $sasaranNama] = normalizeTargetByType($sasaranTipe, $sasaranKode, $sasaranNama);
         if (!is_array($pertanyaan) || count($pertanyaan) === 0) {
@@ -634,10 +680,10 @@ try {
                 $teks = '';
                 $tipe = 'skala';
                 if (is_array($item)) {
-                    $teks = trim((string)($item['teks'] ?? ''));
+                    $teks = trim((string) ($item['teks'] ?? ''));
                     $tipe = in_array($item['tipe'] ?? '', ['skala', 'esai'], true) ? $item['tipe'] : 'skala';
                 } else {
-                    $teks = trim((string)$item);
+                    $teks = trim((string) $item);
                 }
                 if ($teks !== '') {
                     $qStmt->execute([$id, $teks, $tipe, $urutan++]);
@@ -652,7 +698,8 @@ try {
             $pdo->commit();
             respond(['ok' => true, 'message' => 'Kuesioner berhasil diperbarui dan diajukan ulang ke admin.']);
         } catch (Throwable $e) {
-            if ($pdo->inTransaction()) $pdo->rollBack();
+            if ($pdo->inTransaction())
+                $pdo->rollBack();
             respond(['ok' => false, 'message' => safeServerError('Gagal memperbarui kuesioner', $e)], 500);
         }
     }
@@ -664,7 +711,7 @@ try {
     // Daftar Kuesioner yang Tersedia untuk Dinilai
     if ($action === 'available-kuesioner' && $_SERVER['REQUEST_METHOD'] === 'GET') {
         $user = requireAuth();
-        $userId = (int)$user['id'];
+        $userId = (int) $user['id'];
         $role = $user['role'];
         $prodiKode = $user['prodi_kode'] ?? '';
         $prodiNama = $user['prodi_nama'] ?? 'Informatika';
@@ -700,10 +747,12 @@ try {
 
         $stmt = $pdo->prepare($sql);
         $stmt->execute([
-            $userId, 
-            $role, 
-            $fakultasKode ?: '___none___', $fakMatch,
-            $prodiKode ?: '___none___', $prodiMatch
+            $userId,
+            $role,
+            $fakultasKode ?: '___none___',
+            $fakMatch,
+            $prodiKode ?: '___none___',
+            $prodiMatch
         ]);
         $available = $stmt->fetchAll();
 
@@ -713,9 +762,9 @@ try {
     // Simpan Jawaban Kuesioner (Mendukung Nilai Skala 1-5 dan Teks Esai)
     if ($action === 'submit-kuesioner' && $_SERVER['REQUEST_METHOD'] === 'POST') {
         $user = requireAuth();
-        $userId = (int)$user['id'];
+        $userId = (int) $user['id'];
 
-        $kuesionerId = (int)($input['kuesioner_id'] ?? 0);
+        $kuesionerId = (int) ($input['kuesioner_id'] ?? 0);
         $answers = $input['answers'] ?? []; // [{pertanyaan_id: 1, nilai: 5, teks_jawaban: '...'}, ...]
 
         if ($kuesionerId <= 0 || !is_array($answers) || empty($answers)) {
@@ -751,20 +800,20 @@ try {
 
         $normalized = [];
         foreach ($answers as $ans) {
-            $qid = (int)($ans['pertanyaan_id'] ?? 0);
+            $qid = (int) ($ans['pertanyaan_id'] ?? 0);
             if (!isset($validQuestions[$qid])) {
                 respond(['ok' => false, 'message' => 'Pertanyaan tidak valid.'], 422);
             }
 
             $tipe = $validQuestions[$qid];
             if ($tipe === 'esai') {
-                $teks = trim((string)($ans['teks_jawaban'] ?? ''));
+                $teks = trim((string) ($ans['teks_jawaban'] ?? ''));
                 if ($teks === '') {
                     respond(['ok' => false, 'message' => 'Semua pertanyaan esai wajib diisi penjelasannya.'], 422);
                 }
                 $normalized[$qid] = ['nilai' => null, 'teks_jawaban' => $teks];
             } else {
-                $val = (int)($ans['nilai'] ?? 0);
+                $val = (int) ($ans['nilai'] ?? 0);
                 if ($val < 1 || $val > 5) {
                     respond(['ok' => false, 'message' => 'Pilihan skala kepuasan harus di antara 1 s.d. 5.'], 422);
                 }
@@ -783,7 +832,7 @@ try {
 
             $rStmt = $pdo->prepare("INSERT INTO responden (kuesioner_id, user_id, is_anonymous, dikirim_pada) VALUES (?, ?, ?, NOW())");
             $rStmt->execute([$kuesionerId, $userId, $isAnonymous]);
-            $respondenId = (int)$pdo->lastInsertId();
+            $respondenId = (int) $pdo->lastInsertId();
 
             $aStmt = $pdo->prepare("INSERT INTO jawaban (responden_id, pertanyaan_id, nilai, teks_jawaban) VALUES (?, ?, ?, ?)");
             foreach ($normalized as $qid => $dataAns) {
@@ -793,14 +842,16 @@ try {
             $pdo->commit();
             respond(['ok' => true, 'message' => 'Terima kasih! Penilaian Anda berhasil disimpan.']);
         } catch (PDOException $e) {
-            if ($pdo->inTransaction()) $pdo->rollBack();
-            $sqlState = (string)($e->errorInfo[0] ?? $e->getCode());
+            if ($pdo->inTransaction())
+                $pdo->rollBack();
+            $sqlState = (string) ($e->errorInfo[0] ?? $e->getCode());
             if ($sqlState === '23000') {
                 respond(['ok' => false, 'message' => 'Anda sudah pernah memberikan penilaian pada kuesioner ini.'], 409);
             }
             respond(['ok' => false, 'message' => safeServerError('Gagal menyimpan penilaian', $e)], 500);
         } catch (Throwable $e) {
-            if ($pdo->inTransaction()) $pdo->rollBack();
+            if ($pdo->inTransaction())
+                $pdo->rollBack();
             respond(['ok' => false, 'message' => safeServerError('Gagal menyimpan penilaian', $e)], 500);
         }
     }
@@ -809,8 +860,9 @@ try {
     // 5. HASIL & INDEKS KEPUASAN (PEMBUAT & ADMIN)
     // ==========================================
     if ($action === 'kuesioner-results' && $_SERVER['REQUEST_METHOD'] === 'GET') {
-        $kuesionerId = (int)($_GET['id'] ?? 0);
-        if ($kuesionerId <= 0) respond(['ok' => false, 'message' => 'ID Kuesioner tidak valid.'], 400);
+        $kuesionerId = (int) ($_GET['id'] ?? 0);
+        if ($kuesionerId <= 0)
+            respond(['ok' => false, 'message' => 'ID Kuesioner tidak valid.'], 400);
 
         $isAdmin = !empty($_SESSION['admin_user']);
         $user = $_SESSION['portal_user'] ?? null;
@@ -824,17 +876,18 @@ try {
         $kStmt->execute([$kuesionerId]);
         $kuesioner = $kStmt->fetch();
 
-        if (!$kuesioner) respond(['ok' => false, 'message' => 'Kuesioner tidak ditemukan.'], 404);
+        if (!$kuesioner)
+            respond(['ok' => false, 'message' => 'Kuesioner tidak ditemukan.'], 404);
 
         if (!$isAdmin) {
-            if (!$user || (int)$kuesioner['pembuat_id'] !== (int)$user['id']) {
+            if (!$user || (int) $kuesioner['pembuat_id'] !== (int) $user['id']) {
                 respond(['ok' => false, 'message' => 'Akses ditolak. Hasil penilaian hanya dapat dilihat oleh pembuat kuesioner dan admin.'], 403);
             }
         }
 
         $respStmt = $pdo->prepare("SELECT COUNT(*) FROM responden WHERE kuesioner_id = ?");
         $respStmt->execute([$kuesionerId]);
-        $totalResponden = (int)$respStmt->fetchColumn();
+        $totalResponden = (int) $respStmt->fetchColumn();
 
         // Rata-rata pertanyaan bertipe skala
         $avgStmt = $pdo->prepare("
@@ -846,7 +899,7 @@ try {
         ");
         $avgStmt->execute([$kuesionerId]);
         $avgRes = $avgStmt->fetch();
-        $skorRata = (float)($avgRes['skor_rata'] ?? 0);
+        $skorRata = (float) ($avgRes['skor_rata'] ?? 0);
 
         // Rekap per pertanyaan (baik skala maupun esai)
         $pStmt = $pdo->prepare("
@@ -890,7 +943,7 @@ try {
                 $eStmt->execute([$p['id']]);
                 $rawEsai = $eStmt->fetchAll();
 
-                $p['jawaban_esai'] = array_map(function($ans) use ($kuesionerIsAnon) {
+                $p['jawaban_esai'] = array_map(function ($ans) use ($kuesionerIsAnon) {
                     $hideIdentity = $kuesionerIsAnon || (!empty($ans['responden_is_anon']));
                     return [
                         'teks_jawaban' => $ans['teks_jawaban'],
@@ -922,11 +975,11 @@ try {
     if ($action === 'admin-summary' && $_SERVER['REQUEST_METHOD'] === 'GET') {
         requireAdmin();
 
-        $menunggu = (int)$pdo->query("SELECT COUNT(*) FROM kuesioner WHERE status = 'menunggu'")->fetchColumn();
-        $disetujui = (int)$pdo->query("SELECT COUNT(*) FROM kuesioner WHERE status = 'disetujui'")->fetchColumn();
-        $ditolak = (int)$pdo->query("SELECT COUNT(*) FROM kuesioner WHERE status = 'ditolak'")->fetchColumn();
-        $totalResponden = (int)$pdo->query("SELECT COUNT(*) FROM responden")->fetchColumn();
-        $totalUsers = (int)$pdo->query("SELECT COUNT(*) FROM users")->fetchColumn();
+        $menunggu = (int) $pdo->query("SELECT COUNT(*) FROM kuesioner WHERE status = 'menunggu'")->fetchColumn();
+        $disetujui = (int) $pdo->query("SELECT COUNT(*) FROM kuesioner WHERE status = 'disetujui'")->fetchColumn();
+        $ditolak = (int) $pdo->query("SELECT COUNT(*) FROM kuesioner WHERE status = 'ditolak'")->fetchColumn();
+        $totalResponden = (int) $pdo->query("SELECT COUNT(*) FROM responden")->fetchColumn();
+        $totalUsers = (int) $pdo->query("SELECT COUNT(*) FROM users")->fetchColumn();
 
         respond([
             'ok' => true,
@@ -942,7 +995,7 @@ try {
 
     if ($action === 'admin-kuesioner-list' && $_SERVER['REQUEST_METHOD'] === 'GET') {
         requireAdmin();
-        $status = trim((string)($_GET['status'] ?? ''));
+        $status = trim((string) ($_GET['status'] ?? ''));
 
         $sql = "
             SELECT 
@@ -966,10 +1019,11 @@ try {
 
     if ($action === 'admin-approve' && $_SERVER['REQUEST_METHOD'] === 'POST') {
         $admin = requireAdmin();
-        $adminId = (int)$admin['id'];
-        $kuesionerId = (int)($input['kuesioner_id'] ?? 0);
+        $adminId = (int) $admin['id'];
+        $kuesionerId = (int) ($input['kuesioner_id'] ?? 0);
 
-        if ($kuesionerId <= 0) respond(['ok' => false, 'message' => 'ID Kuesioner tidak valid.'], 400);
+        if ($kuesionerId <= 0)
+            respond(['ok' => false, 'message' => 'ID Kuesioner tidak valid.'], 400);
 
         $existsStmt = $pdo->prepare("SELECT id FROM kuesioner WHERE id = ? LIMIT 1");
         $existsStmt->execute([$kuesionerId]);
@@ -992,11 +1046,12 @@ try {
 
     if ($action === 'admin-reject' && $_SERVER['REQUEST_METHOD'] === 'POST') {
         $admin = requireAdmin();
-        $adminId = (int)$admin['id'];
-        $kuesionerId = (int)($input['kuesioner_id'] ?? 0);
-        $alasan = trim((string)($input['alasan'] ?? ''));
+        $adminId = (int) $admin['id'];
+        $kuesionerId = (int) ($input['kuesioner_id'] ?? 0);
+        $alasan = trim((string) ($input['alasan'] ?? ''));
 
-        if ($kuesionerId <= 0) respond(['ok' => false, 'message' => 'ID Kuesioner tidak valid.'], 400);
+        if ($kuesionerId <= 0)
+            respond(['ok' => false, 'message' => 'ID Kuesioner tidak valid.'], 400);
         if ($alasan === '') {
             respond(['ok' => false, 'message' => 'Alasan penolakan wajib diisi.'], 422);
         }

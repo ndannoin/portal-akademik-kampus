@@ -9,9 +9,19 @@ final class ApiClient
 
     public function __construct()
     {
-        $this->v2 = rtrim(getenv('API_V2_BASE') ?: 'https://bridge.uinssc.ac.id/api/v2', '/');
-        $this->v1 = rtrim(getenv('API_V1_BASE') ?: 'https://bridge.uinssc.ac.id/api', '/');
-        $this->v1Token = (string) (getenv('API_V1_TOKEN') ?: ($_ENV['API_V1_TOKEN'] ?? ''));
+        $v2Base = function_exists('envValue')
+            ? envValue('API_V2_BASE', 'https://bridge.uinssc.ac.id/api/v2')
+            : (trim((string) (getenv('API_V2_BASE') ?: ($_ENV['API_V2_BASE'] ?? ''))) ?: 'https://bridge.uinssc.ac.id/api/v2');
+        $v1Base = function_exists('envValue')
+            ? envValue('API_V1_BASE', 'https://bridge.uinssc.ac.id/api')
+            : (trim((string) (getenv('API_V1_BASE') ?: ($_ENV['API_V1_BASE'] ?? ''))) ?: 'https://bridge.uinssc.ac.id/api');
+        $v1Token = function_exists('envValue')
+            ? envValue('API_V1_TOKEN', '')
+            : trim((string) (getenv('API_V1_TOKEN') ?: ($_ENV['API_V1_TOKEN'] ?? '')));
+
+        $this->v2 = rtrim($v2Base, '/');
+        $this->v1 = rtrim($v1Base, '/');
+        $this->v1Token = $v1Token;
     }
 
     public function login(string $username, string $password): array
@@ -73,23 +83,33 @@ final class ApiClient
             CURLOPT_TIMEOUT => 25,
             CURLOPT_CONNECTTIMEOUT => 10,
             CURLOPT_SSL_VERIFYPEER => true,
+            CURLOPT_SSL_VERIFYHOST => 2,
         ]);
-        if ($body !== null)
-            curl_setopt($ch, CURLOPT_POSTFIELDS, json_encode($body));
+        if ($body !== null) {
+            $encodedBody = json_encode($body);
+            if ($encodedBody === false) {
+                unset($ch);
+                throw new RuntimeException('Gagal mengenkode payload permintaan ke API kampus.', 400);
+            }
+            curl_setopt($ch, CURLOPT_POSTFIELDS, $encodedBody);
+        }
         $raw = curl_exec($ch);
         $status = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);
+        $errno = curl_errno($ch);
         $error = curl_error($ch);
         unset($ch);
 
-        if ($raw === false)
-            throw new RuntimeException('Tidak dapat menghubungi API kampus: ' . $error);
+        if ($raw === false) {
+            throw new RuntimeException('Tidak dapat menghubungi API kampus (cURL #' . $errno . '): ' . $error, 502);
+        }
         $decoded = json_decode($raw, true);
         if (!is_array($decoded)) {
-            throw new RuntimeException('Respons API tidak berupa JSON (HTTP ' . $status . ').');
+            throw new RuntimeException('Respons API tidak berupa JSON (HTTP ' . $status . ').', $status >= 400 ? $status : 502);
         }
         if ($status >= 400 || (($decoded['status'] ?? true) === false)) {
             $message = $decoded['message'] ?? ('API mengembalikan HTTP ' . $status);
-            throw new RuntimeException((string) $message);
+            $errCode = $status >= 400 ? $status : 400;
+            throw new RuntimeException((string) $message, $errCode);
         }
         return $decoded;
     }

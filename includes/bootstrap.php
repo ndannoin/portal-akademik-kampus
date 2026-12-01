@@ -14,15 +14,35 @@ if (is_file($envFile) && is_readable($envFile)) {
         if ($value !== '' && (($value[0] === '"' && str_ends_with($value, '"')) || ($value[0] === "'" && str_ends_with($value, "'")))) {
             $value = substr($value, 1, -1);
         }
-        if ($key !== '' && getenv($key) === false) {
-            putenv($key . '=' . $value);
-            $_ENV[$key] = $value;
+        if ($key !== '') {
+            if (!array_key_exists($key, $_ENV)) {
+                $_ENV[$key] = $value;
+            }
+            if (function_exists('putenv') && getenv($key) === false) {
+                @putenv($key . '=' . $value);
+            }
         }
     }
 }
 
-$appEnv = strtolower((string)(getenv('APP_ENV') ?: 'production'));
+/**
+ * Mengambil nilai environment dari getenv(), $_ENV, atau $_SERVER dengan fallback aman.
+ */
+function envValue(string $key, string $default = ''): string
+{
+    $val = getenv($key);
+    if ($val === false) {
+        $val = $_ENV[$key] ?? ($_SERVER[$key] ?? '');
+    }
+    $val = trim((string) $val);
+    return $val !== '' ? $val : $default;
+}
+
+$appEnv = strtolower(envValue('APP_ENV', 'production'));
 $appDebugRaw = getenv('APP_DEBUG');
+if ($appDebugRaw === false) {
+    $appDebugRaw = $_ENV['APP_DEBUG'] ?? ($_SERVER['APP_DEBUG'] ?? false);
+}
 $isDebug = $appDebugRaw !== false
     ? filter_var($appDebugRaw, FILTER_VALIDATE_BOOLEAN)
     : ($appEnv === 'local');
@@ -44,7 +64,7 @@ function startSecureSession(): void
 
     $isHttps = (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off')
         || (($_SERVER['HTTP_X_FORWARDED_PROTO'] ?? '') === 'https')
-        || ((int)($_SERVER['SERVER_PORT'] ?? 80) === 443);
+        || ((int) ($_SERVER['SERVER_PORT'] ?? 80) === 443);
 
     ini_set('session.use_strict_mode', '1');
     session_set_cookie_params([
