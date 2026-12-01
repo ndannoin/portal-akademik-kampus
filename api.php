@@ -140,13 +140,13 @@ try {
                 'ok' => false,
                 'message' => $debug
                     ? 'Gagal menghubungi layanan autentikasi kampus: ' . $e->getMessage()
-                    : 'Tidak dapat terhubung ke layanan autentikasi kampus. Silakan coba beberapa saat lagi.'
-            ], 502);
+                    : 'Layanan autentikasi kampus sedang tidak tersedia. Silakan coba beberapa saat lagi.'
+            ], 503);
         }
         $data = $result['data'] ?? [];
         if (empty($data['token'])) {
             error_log('Login Bridge API error (' . $username . '): respons sukses tanpa token.');
-            respond(['ok' => false, 'message' => 'Login berhasil namun token tidak ditemukan.'], 502);
+            respond(['ok' => false, 'message' => 'Login berhasil namun token tidak ditemukan.'], 503);
         }
 
         $token = $data['token'];
